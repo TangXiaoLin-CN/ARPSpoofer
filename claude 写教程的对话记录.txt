@@ -1,0 +1,1340 @@
+> 我现在想自己从0实现switch-lan-play-C#,以便于加深我的理解和对代码的掌控力。但是我困惑的是我不知道从哪里开始写起，可
+以请你帮我梳理一下吗？
+
+● 很好的想法！从零实现是加深理解的最佳方式。让我帮你梳理一下。
+
+  核心原理回顾
+
+  ┌─────────────────────────────────────────────────────────────┐
+  │                      物理网络 (WiFi)                         │
+  │                                                             │
+  │   Switch ◄────────── 以太网帧 ──────────► PC (你的程序)      │
+  │                                                             │
+  │   1. Switch 发 UDP 广播 (Scan)                              │
+  │   2. PC 捕获，解析，回复 (ScanResponse)                      │
+  │   3. Switch 发 TCP 连接请求                                  │
+  │   4. PC 捕获，建立 TCP 会话                                  │
+  │   5. 双向通信...                                            │
+  └─────────────────────────────────────────────────────────────┘
+
+  建议的实现步骤（由简到难）
+
+  第一阶段：数据包捕获与观察
+
+  目标：能看到 Switch 发出的数据包
+
+  ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+  │   网络接口    │ ──► │  Pcap 捕获   │ ──► │  控制台打印   │
+  └──────────────┘     └──────────────┘     └──────────────┘
+
+  需要实现：
+  1. 列出网络接口
+  2. 打开网络接口进行捕获
+  3. 设置过滤器（BPF）
+  4. 捕获数据包并打印原始字节
+
+  学习点：
+  - SharpPcap 的基本使用
+  - BPF 过滤器语法
+  - 异步数据包接收
+
+  ---
+  第二阶段：协议解析
+
+  目标：解析出有意义的信息
+
+  原始字节 ──► 以太网帧 ──► IP 头 ──► UDP/TCP 头 ──► LDN 数据
+
+  数据包结构：
+
+  ┌─────────────────────────────────────────────────────────────┐
+  │ 以太网帧头 (14 bytes)                                        │
+  │ ┌─────────────┬─────────────┬─────────┐                     │
+  │ │ 目标 MAC (6)│ 源 MAC (6)  │ 类型 (2)│                     │
+  │ └─────────────┴─────────────┴─────────┘                     │
+  ├─────────────────────────────────────────────────────────────┤
+  │ IP 头 (20 bytes, 无选项时)                                   │
+  │ ┌─────┬─────┬─────────┬─────────┬─────────┬────────────────┐│
+  │ │ Ver │ IHL │ 总长度   │ 标识    │ TTL/协议│ 源IP/目标IP   ││
+  │ └─────┴─────┴─────────┴─────────┴─────────┴────────────────┘│
+  ├─────────────────────────────────────────────────────────────┤
+  │ UDP 头 (8 bytes)                                            │
+  │ ┌─────────────┬─────────────┬─────────┬─────────┐          │
+  │ │ 源端口 (2)  │ 目标端口 (2)│ 长度 (2)│ 校验和(2)│          │
+  │ └─────────────┴─────────────┴─────────┴─────────┘          │
+  ├─────────────────────────────────────────────────────────────┤
+  │ LDN 协议头 (12 bytes)                                       │
+  │ ┌─────────────┬──────┬──────────┬──────────┬────────┐      │
+  │ │ Magic (4)   │Type(1)│Compress(1)│ Len (2) │ DecLen │      │
+  │ │ 0x11451400  │      │          │         │  (2)   │      │
+  │ └─────────────┴──────┴──────────┴──────────┴────────┘      │
+  ├─────────────────────────────────────────────────────────────┤
+  │ LDN 数据 (变长)                                             │
+  │ - Scan: 空                                                  │
+  │ - ScanResponse: NetworkInfo (480 bytes)                     │
+  │ - Connect: NodeInfo                                         │
+  │ - SyncNetwork: NetworkInfo                                  │
+  └─────────────────────────────────────────────────────────────┘
+
+  需要实现：
+  1. 以太网帧解析器
+  2. IP 头解析器
+  3. UDP/TCP 头解析器
+  4. LDN 协议头解析器
+
+  ---
+  第三阶段：数据包构建与发送
+
+  目标：能够构建并发送响应包
+
+  LDN 数据 ──► 添加 LDN 头 ──► 添加 UDP 头 ──► 添加 IP 头 ──► 添加以太网头 ──► 发送
+
+  需要实现：
+  1. 计算 IP 校验和
+  2. 计算 UDP 校验和（可选，可以填 0）
+  3. 构建完整的以太网帧
+  4. 通过 pcap 发送
+
+  ---
+  第四阶段：实现 LDN 协议状态机
+
+  目标：响应 Switch 的协议请求
+
+  ┌─────────┐  Scan   ┌─────────────┐  Connect  ┌───────────┐
+  │  Idle   │ ──────► │ ScanResponse│ ────────► │ Connected │
+  └─────────┘         └─────────────┘           └───────────┘
+                                                      │
+                                                SyncNetwork
+                                                      ▼
+                                                ┌───────────┐
+                                                │  Gaming   │
+                                                └───────────┘
+
+  ---
+  第五阶段：ARP 欺骗（如果需要跨 IP）
+
+  目标：让 Switch 把数据包发给我们
+
+  Switch: "谁是 192.168.166.50？"  (ARP Request)
+  PC:     "我是！我的 MAC 是 xx"    (ARP Reply，欺骗)
+  Switch: 发 TCP 到 192.168.166.50 → 实际发到 PC 的 MAC
+
+  ---
+  推荐的代码结构
+
+  SwitchLanPlayFromScratch/
+  ├── Program.cs                    # 入口
+  ├── Network/
+  │   ├── PcapManager.cs           # pcap 捕获/发送
+  │   └── PacketFilter.cs          # BPF 过滤器
+  ├── Protocol/
+  │   ├── EthernetFrame.cs         # 以太网帧解析/构建
+  │   ├── IpPacket.cs              # IP 包解析/构建
+  │   ├── UdpPacket.cs             # UDP 包解析/构建
+  │   ├── TcpPacket.cs             # TCP 包解析/构建 (复杂)
+  │   └── Ldn/
+  │       ├── LdnHeader.cs         # LDN 协议头
+  │       ├── NetworkInfo.cs       # 网络信息结构
+  │       ├── NodeInfo.cs          # 节点信息结构
+  │       └── LdnPacketType.cs     # 包类型枚举
+  ├── State/
+  │   ├── LdnStateMachine.cs       # 协议状态机
+  │   └── SessionManager.cs        # 会话管理
+  └── Arp/
+      └── ArpSpoofing.cs           # ARP 欺骗 (可选)
+
+  ---
+  我建议的起步代码框架
+
+  先从最简单的开始，你想从哪个阶段开始？
+
+  1. 阶段一：我可以给你一个最小的 pcap 捕获示例
+  2. 阶段二：在捕获基础上添加协议解析
+  3. 完整框架：给你一个更完整的项目骨架
+
+  你想从哪个开始？或者你有其他想法？
+
+> 我想一步步从最基础学起，请给我一个最小的pcap的捕获示例吧，请不要跟switch-lan-play-c#的代码有关联，只是一些单纯的使
+用示例，因为我想自己学习后一步步实现。
+
+● 好的，我来帮你创建一个最简单的 pcap 捕获示例项目。
+
+● Bash(powershell -Command "New-Item -ItemType Directory -Path 'D:\project\learn\PcapDemo' -Force")
+  ⎿      Ŀ¼: D:\project\learn
+     … +5 lines (ctrl+o to expand)
+
+● Write(D:\project\learn\PcapDemo\PcapDemo.csproj)
+  ⎿  Tool use rejected with user message: 我不需要一个完整的项目，只需要给我一些用法的示例就行，我可以自己去做。
+
+● 明白！以下是 SharpPcap 的基础用法示例：
+
+  1. 列出所有网络接口
+
+  using SharpPcap;
+
+  // 获取所有网络设备
+  var devices = CaptureDeviceList.Instance;
+
+  Console.WriteLine($"找到 {devices.Count} 个网络接口:\n");
+
+  for (int i = 0; i < devices.Count; i++)
+  {
+      var device = devices[i];
+      Console.WriteLine($"[{i}] {device.Name}");
+      Console.WriteLine($"    描述: {device.Description}");
+
+      // 如果是 LibPcap 设备，可以获取更多信息
+      if (device is SharpPcap.LibPcap.LibPcapLiveDevice libPcapDevice)
+      {
+          Console.WriteLine($"    友好名称: {libPcapDevice.Interface?.FriendlyName}");
+
+          // 打印 IP 地址
+          foreach (var addr in libPcapDevice.Interface?.Addresses ?? [])
+          {
+              if (addr.Addr?.ipAddress != null)
+              {
+                  Console.WriteLine($"    IP: {addr.Addr.ipAddress}");
+              }
+          }
+      }
+      Console.WriteLine();
+  }
+
+  ---
+  2. 打开设备并捕获数据包
+
+  using SharpPcap;
+
+  var devices = CaptureDeviceList.Instance;
+  if (devices.Count == 0)
+  {
+      Console.WriteLine("没有找到网络接口！请确保安装了 WinPcap 或 Npcap");
+      return;
+  }
+
+  // 选择第一个设备（实际使用时让用户选择）
+  var device = devices[0];
+
+  // 注册数据包到达事件
+  device.OnPacketArrival += (sender, e) =>
+  {
+      var time = e.Header.Timeval.Date;
+      var len = e.Data.Length;
+
+      Console.WriteLine($"[{time:HH:mm:ss.fff}] 捕获到数据包: {len} 字节");
+
+      // 打印前 64 字节的十六进制
+      var bytesToPrint = Math.Min(64, len);
+      Console.WriteLine($"  数据: {BitConverter.ToString(e.Data, 0, bytesToPrint)}");
+      Console.WriteLine();
+  };
+
+  // 打开设备
+  // 参数: DeviceModes.Promiscuous = 混杂模式（捕获所有包，不只是发给本机的）
+  // 参数: 1000 = 读取超时（毫秒）
+  device.Open(DeviceModes.Promiscuous, 1000);
+
+  Console.WriteLine($"正在监听: {device.Description}");
+  Console.WriteLine("按 Enter 停止...\n");
+
+  // 开始捕获
+  device.StartCapture();
+
+  // 等待用户按键
+  Console.ReadLine();
+
+  // 停止捕获
+  device.StopCapture();
+  device.Close();
+
+  Console.WriteLine("已停止捕获");
+
+  ---
+  3. 使用 BPF 过滤器
+
+  // 打开设备后，设置过滤器
+  device.Open(DeviceModes.Promiscuous, 1000);
+
+  // BPF 过滤器语法示例:
+  // "udp"                    - 只捕获 UDP 包
+  // "tcp"                    - 只捕获 TCP 包
+  // "port 80"                - 只捕获端口 80 的包
+  // "udp port 11452"         - 只捕获 UDP 端口 11452
+  // "host 192.168.1.100"     - 只捕获特定 IP 的包
+  // "ether host aa:bb:cc:dd:ee:ff" - 只捕获特定 MAC 的包
+  // "udp and port 11452"     - 组合条件
+
+  device.Filter = "udp port 11452";  // 只捕获 LDN 协议端口
+
+  device.StartCapture();
+
+  ---
+  4. 同步捕获（阻塞式）
+
+  device.Open(DeviceModes.Promiscuous, 1000);
+
+  Console.WriteLine("等待数据包...");
+
+  // GetNextPacket 会阻塞直到收到数据包或超时
+  while (true)
+  {
+      var result = device.GetNextPacket(out var packet);
+
+      if (result == GetPacketStatus.PacketRead)
+      {
+          Console.WriteLine($"收到 {packet.Data.Length} 字节");
+      }
+      else if (result == GetPacketStatus.ReadTimeout)
+      {
+          // 超时，继续等待
+          Console.Write(".");
+      }
+      else
+      {
+          break; // 错误或设备关闭
+      }
+  }
+
+  ---
+  5. 发送数据包
+
+  // 打开设备（需要发送权限）
+  device.Open(DeviceModes.Promiscuous, 1000);
+
+  // 构建一个原始以太网帧（这里只是示例，实际需要正确构建）
+  byte[] packet = new byte[]
+  {
+      // 以太网头 (14 字节)
+      0xff, 0xff, 0xff, 0xff, 0xff, 0xff,  // 目标 MAC (广播)
+      0x02, 0x00, 0xc0, 0xa8, 0x01, 0x01,  // 源 MAC
+      0x08, 0x00,                          // 类型: IPv4
+
+      // 后面是 IP 头、UDP/TCP 头、数据...
+      // 省略，需要自己构建
+  };
+
+  // 发送
+  device.SendPacket(packet);
+
+  Console.WriteLine("数据包已发送");
+
+  ---
+  6. 手动解析以太网帧（不用 PacketDotNet）
+
+  device.OnPacketArrival += (sender, e) =>
+  {
+      byte[] data = e.Data;
+
+      if (data.Length < 14)
+      {
+          Console.WriteLine("数据包太短，不是有效的以太网帧");
+          return;
+      }
+
+      // 解析以太网头 (14 字节)
+      // [0-5]  目标 MAC
+      // [6-11] 源 MAC
+      // [12-13] 类型
+
+      var dstMac = $"{data[0]:X2}:{data[1]:X2}:{data[2]:X2}:{data[3]:X2}:{data[4]:X2}:{data[5]:X2}";
+      var srcMac = $"{data[6]:X2}:{data[7]:X2}:{data[8]:X2}:{data[9]:X2}:{data[10]:X2}:{data[11]:X2}";
+      var etherType = (data[12] << 8) | data[13];  // 大端序
+
+      Console.WriteLine($"以太网帧:");
+      Console.WriteLine($"  目标 MAC: {dstMac}");
+      Console.WriteLine($"  源 MAC:   {srcMac}");
+      Console.WriteLine($"  类型:     0x{etherType:X4} ({GetEtherTypeName(etherType)})");
+  };
+
+  string GetEtherTypeName(int etherType) => etherType switch
+  {
+      0x0800 => "IPv4",
+      0x0806 => "ARP",
+      0x86DD => "IPv6",
+      _ => "Unknown"
+  };
+
+  ---
+  常用的 NuGet 包
+
+  <!-- 必需 -->
+  <PackageReference Include="SharpPcap" Version="6.3.0" />
+
+  <!-- 可选：简化数据包解析 -->
+  <PackageReference Include="PacketDotNet" Version="1.4.7" />
+
+  ---
+  注意事项
+
+  1. 需要管理员权限：pcap 捕获通常需要管理员权限运行
+  2. 需要安装驱动：Windows 需要安装 https://npcap.com/ 或 WinPcap
+  3. 混杂模式：DeviceModes.Promiscuous 可以捕获不是发给本机的包
+
+  这些示例应该足够你开始实验了。有问题随时问！
+
+> 现在我已经学习了第一阶段的内容，请给我安排第二阶段的学习吧。第一阶段内容：  第一阶段：数据包捕获与观察
+
+  目标：能看到 Switch 发出的数据包
+
+  ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+  │   网络接口    │ ──► │  Pcap 捕获   │ ──► │  控制台打印   │
+  └──────────────┘     └──────────────┘     └──────────────┘
+
+  需要实现：
+  1. 列出网络接口
+  2. 打开网络接口进行捕获
+  3. 设置过滤器（BPF）
+  4. 捕获数据包并打印原始字节
+
+  学习点：
+  - SharpPcap 的基本使用
+  - BPF 过滤器语法
+  - 异步数据包接收
+
+● 好的！进入第二阶段：协议解析。
+
+  第二阶段：协议解析
+
+  目标：从原始字节中解析出有意义的信息
+
+  原始字节 ──► 以太网帧 ──► IP 头 ──► UDP/TCP 头 ──► LDN 数据
+
+  ---
+  1. 数据包的层次结构
+
+  ┌─────────────────────────────────────────────────────────────────┐
+  │                      完整的网络数据包                            │
+  ├─────────────────────────────────────────────────────────────────┤
+  │ 以太网头      │ IP 头        │ UDP 头    │ 应用层数据           │
+  │ (14 bytes)   │ (20+ bytes)  │ (8 bytes) │ (LDN 协议)           │
+  ├─────────────────────────────────────────────────────────────────┤
+  │ 偏移 0       │ 偏移 14      │ 偏移 34   │ 偏移 42              │
+  └─────────────────────────────────────────────────────────────────┘
+
+  ---
+  2. 以太网帧解析 (Ethernet Frame)
+
+   0                   1                   2                   3
+   0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+  ├─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┤
+  │                    目标 MAC 地址 (6 字节)                       │
+  ├───────────────────────────────────────────────────────────────┤
+  │                    源 MAC 地址 (6 字节)                         │
+  ├───────────────────────────────────────────────────────────────┤
+  │         以太网类型 (2 字节)         │       数据...            │
+  └───────────────────────────────────────────────────────────────┘
+
+  /// <summary>
+  /// 以太网帧解析结果
+  /// </summary>
+  public class EthernetFrame
+  {
+      public byte[] DestinationMac { get; set; } = new byte[6];
+      public byte[] SourceMac { get; set; } = new byte[6];
+      public ushort EtherType { get; set; }
+      public byte[] Payload { get; set; } = Array.Empty<byte>();
+
+      // 常见的 EtherType 值
+      public const ushort IPv4 = 0x0800;
+      public const ushort ARP = 0x0806;
+      public const ushort IPv6 = 0x86DD;
+
+      public bool IsIPv4 => EtherType == IPv4;
+      public bool IsARP => EtherType == ARP;
+
+      public string DestinationMacString => FormatMac(DestinationMac);
+      public string SourceMacString => FormatMac(SourceMac);
+
+      public bool IsBroadcast => DestinationMac.All(b => b == 0xFF);
+
+      private static string FormatMac(byte[] mac)
+          => string.Join(":", mac.Select(b => b.ToString("X2")));
+
+      /// <summary>
+      /// 从原始字节解析以太网帧
+      /// </summary>
+      public static EthernetFrame? Parse(byte[] data)
+      {
+          // 最小长度检查: 14 字节头
+          if (data.Length < 14)
+              return null;
+
+          var frame = new EthernetFrame();
+
+          // 目标 MAC: 字节 0-5
+          Array.Copy(data, 0, frame.DestinationMac, 0, 6);
+
+          // 源 MAC: 字节 6-11
+          Array.Copy(data, 6, frame.SourceMac, 0, 6);
+
+          // EtherType: 字节 12-13 (大端序!)
+          frame.EtherType = (ushort)((data[12] << 8) | data[13]);
+
+          // Payload: 字节 14 开始
+          frame.Payload = new byte[data.Length - 14];
+          Array.Copy(data, 14, frame.Payload, 0, frame.Payload.Length);
+
+          return frame;
+      }
+  }
+
+  ---
+  3. IP 头解析 (IPv4 Header)
+
+   0                   1                   2                   3
+   0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+  ├─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┼─┤
+  │Version│  IHL  │    TOS        │          Total Length         │
+  ├───────────────┼───────────────┼───────────────────────────────┤
+  │         Identification        │Flags│      Fragment Offset    │
+  ├───────────────┼───────────────┼───────────────────────────────┤
+  │      TTL      │   Protocol    │         Header Checksum       │
+  ├───────────────────────────────────────────────────────────────┤
+  │                       Source IP Address                       │
+  ├───────────────────────────────────────────────────────────────┤
+  │                    Destination IP Address                     │
+  ├───────────────────────────────────────────────────────────────┤
+  │                    Options (如果 IHL > 5)                      │
+  └───────────────────────────────────────────────────────────────┘
+
+  /// <summary>
+  /// IPv4 头解析结果
+  /// </summary>
+  public class IPv4Header
+  {
+      public byte Version { get; set; }           // 版本 (应该是 4)
+      public byte IHL { get; set; }               // 头长度 (单位: 4字节)
+      public byte TOS { get; set; }               // 服务类型
+      public ushort TotalLength { get; set; }     // 总长度
+      public ushort Identification { get; set; }  // 标识
+      public byte Flags { get; set; }             // 标志
+      public ushort FragmentOffset { get; set; }  // 片偏移
+      public byte TTL { get; set; }               // 生存时间
+      public byte Protocol { get; set; }          // 协议
+      public ushort HeaderChecksum { get; set; }  // 头校验和
+      public byte[] SourceIP { get; set; } = new byte[4];
+      public byte[] DestinationIP { get; set; } = new byte[4];
+      public byte[] Payload { get; set; } = Array.Empty<byte>();
+
+      // 常见协议号
+      public const byte ICMP = 1;
+      public const byte TCP = 6;
+      public const byte UDP = 17;
+
+      public bool IsTCP => Protocol == TCP;
+      public bool IsUDP => Protocol == UDP;
+
+      public int HeaderLength => IHL * 4;  // 实际头长度（字节）
+
+      public string SourceIPString => $"{SourceIP[0]}.{SourceIP[1]}.{SourceIP[2]}.{SourceIP[3]}";
+      public string DestinationIPString => $"{DestinationIP[0]}.{DestinationIP[1]}.{DestinationIP[2]}.{DestinationIP[3]}";
+
+      /// <summary>
+      /// 从原始字节解析 IPv4 头
+      /// </summary>
+      public static IPv4Header? Parse(byte[] data)
+      {
+          // 最小长度检查: 20 字节
+          if (data.Length < 20)
+              return null;
+
+          var header = new IPv4Header();
+
+          // 字节 0: Version (高4位) + IHL (低4位)
+          header.Version = (byte)(data[0] >> 4);
+          header.IHL = (byte)(data[0] & 0x0F);
+
+          // 检查版本
+          if (header.Version != 4)
+              return null;
+
+          // 检查头长度 (最小为 5，即 20 字节)
+          if (header.IHL < 5)
+              return null;
+
+          int headerLen = header.IHL * 4;
+          if (data.Length < headerLen)
+              return null;
+
+          // 字节 1: TOS
+          header.TOS = data[1];
+
+          // 字节 2-3: Total Length (大端序)
+          header.TotalLength = (ushort)((data[2] << 8) | data[3]);
+
+          // 字节 4-5: Identification
+          header.Identification = (ushort)((data[4] << 8) | data[5]);
+
+          // 字节 6-7: Flags (3位) + Fragment Offset (13位)
+          header.Flags = (byte)(data[6] >> 5);
+          header.FragmentOffset = (ushort)(((data[6] & 0x1F) << 8) | data[7]);
+
+          // 字节 8: TTL
+          header.TTL = data[8];
+
+          // 字节 9: Protocol
+          header.Protocol = data[9];
+
+          // 字节 10-11: Header Checksum
+          header.HeaderChecksum = (ushort)((data[10] << 8) | data[11]);
+
+          // 字节 12-15: Source IP
+          Array.Copy(data, 12, header.SourceIP, 0, 4);
+
+          // 字节 16-19: Destination IP
+          Array.Copy(data, 16, header.DestinationIP, 0, 4);
+
+          // Payload: 从 headerLen 开始
+          if (data.Length > headerLen)
+          {
+              header.Payload = new byte[data.Length - headerLen];
+              Array.Copy(data, headerLen, header.Payload, 0, header.Payload.Length);
+          }
+
+          return header;
+      }
+  }
+
+  ---
+  4. UDP 头解析
+
+   0                   1                   2                   3
+   0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+  ├─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┤
+  │          Source Port          │        Destination Port       │
+  ├───────────────────────────────┼───────────────────────────────┤
+  │            Length             │           Checksum            │
+  ├───────────────────────────────────────────────────────────────┤
+  │                           Data ...                            │
+  └───────────────────────────────────────────────────────────────┘
+
+  /// <summary>
+  /// UDP 头解析结果
+  /// </summary>
+  public class UdpHeader
+  {
+      public ushort SourcePort { get; set; }
+      public ushort DestinationPort { get; set; }
+      public ushort Length { get; set; }
+      public ushort Checksum { get; set; }
+      public byte[] Payload { get; set; } = Array.Empty<byte>();
+
+      /// <summary>
+      /// 从原始字节解析 UDP 头
+      /// </summary>
+      public static UdpHeader? Parse(byte[] data)
+      {
+          // UDP 头固定 8 字节
+          if (data.Length < 8)
+              return null;
+
+          var header = new UdpHeader();
+
+          // 字节 0-1: Source Port (大端序)
+          header.SourcePort = (ushort)((data[0] << 8) | data[1]);
+
+          // 字节 2-3: Destination Port
+          header.DestinationPort = (ushort)((data[2] << 8) | data[3]);
+
+          // 字节 4-5: Length (包含头的总长度)
+          header.Length = (ushort)((data[4] << 8) | data[5]);
+
+          // 字节 6-7: Checksum
+          header.Checksum = (ushort)((data[6] << 8) | data[7]);
+
+          // Payload: 字节 8 开始
+          if (data.Length > 8)
+          {
+              header.Payload = new byte[data.Length - 8];
+              Array.Copy(data, 8, header.Payload, 0, header.Payload.Length);
+          }
+
+          return header;
+      }
+  }
+
+  ---
+  5. TCP 头解析 (基础版)
+
+   0                   1                   2                   3
+   0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+  ├─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┤
+  │          Source Port          │       Destination Port        │
+  ├───────────────────────────────────────────────────────────────┤
+  │                        Sequence Number                        │
+  ├───────────────────────────────────────────────────────────────┤
+  │                    Acknowledgment Number                      │
+  ├───────┼───────┼─┼─┼─┼─┼─┼─┼───────────────────────────────────┤
+  │  Data │       │U│A│P│R│S│F│                                   │
+  │ Offset│ Res.  │R│C│S│S│Y│I│            Window                 │
+  │       │       │G│K│H│T│N│N│                                   │
+  ├───────────────────────────────┼───────────────────────────────┤
+  │           Checksum            │        Urgent Pointer         │
+  ├───────────────────────────────────────────────────────────────┤
+  │                    Options (如果 Data Offset > 5)              │
+  └───────────────────────────────────────────────────────────────┘
+
+  /// <summary>
+  /// TCP 头解析结果
+  /// </summary>
+  public class TcpHeader
+  {
+      public ushort SourcePort { get; set; }
+      public ushort DestinationPort { get; set; }
+      public uint SequenceNumber { get; set; }
+      public uint AcknowledgmentNumber { get; set; }
+      public byte DataOffset { get; set; }        // 头长度 (单位: 4字节)
+      public byte Flags { get; set; }
+      public ushort Window { get; set; }
+      public ushort Checksum { get; set; }
+      public ushort UrgentPointer { get; set; }
+      public byte[] Payload { get; set; } = Array.Empty<byte>();
+
+      // TCP 标志位
+      public bool FIN => (Flags & 0x01) != 0;
+      public bool SYN => (Flags & 0x02) != 0;
+      public bool RST => (Flags & 0x04) != 0;
+      public bool PSH => (Flags & 0x08) != 0;
+      public bool ACK => (Flags & 0x10) != 0;
+      public bool URG => (Flags & 0x20) != 0;
+
+      public int HeaderLength => DataOffset * 4;
+
+      public string FlagsString
+      {
+          get
+          {
+              var flags = new List<string>();
+              if (SYN) flags.Add("SYN");
+              if (ACK) flags.Add("ACK");
+              if (FIN) flags.Add("FIN");
+              if (RST) flags.Add("RST");
+              if (PSH) flags.Add("PSH");
+              if (URG) flags.Add("URG");
+              return string.Join(",", flags);
+          }
+      }
+
+      /// <summary>
+      /// 从原始字节解析 TCP 头
+      /// </summary>
+      public static TcpHeader? Parse(byte[] data)
+      {
+          // TCP 头最小 20 字节
+          if (data.Length < 20)
+              return null;
+
+          var header = new TcpHeader();
+
+          // 字节 0-1: Source Port
+          header.SourcePort = (ushort)((data[0] << 8) | data[1]);
+
+          // 字节 2-3: Destination Port
+          header.DestinationPort = (ushort)((data[2] << 8) | data[3]);
+
+          // 字节 4-7: Sequence Number
+          header.SequenceNumber = (uint)((data[4] << 24) | (data[5] << 16) | (data[6] << 8) | data[7]);
+
+          // 字节 8-11: Acknowledgment Number
+          header.AcknowledgmentNumber = (uint)((data[8] << 24) | (data[9] << 16) | (data[10] << 8) | data[11]);
+
+          // 字节 12: Data Offset (高4位) + Reserved (低4位)
+          header.DataOffset = (byte)(data[12] >> 4);
+
+          // 字节 13: Flags
+          header.Flags = data[13];
+
+          // 字节 14-15: Window
+          header.Window = (ushort)((data[14] << 8) | data[15]);
+
+          // 字节 16-17: Checksum
+          header.Checksum = (ushort)((data[16] << 8) | data[17]);
+
+          // 字节 18-19: Urgent Pointer
+          header.UrgentPointer = (ushort)((data[18] << 8) | data[19]);
+
+          // Payload
+          int headerLen = header.DataOffset * 4;
+          if (data.Length > headerLen)
+          {
+              header.Payload = new byte[data.Length - headerLen];
+              Array.Copy(data, headerLen, header.Payload, 0, header.Payload.Length);
+          }
+
+          return header;
+      }
+  }
+
+  ---
+  6. LDN 协议头解析
+
+   0                   1                   2                   3
+   0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+  ├─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┤
+  │                     Magic (0x11451400)                        │
+  ├───────────────┼───────────────┼───────────────────────────────┤
+  │     Type      │   Compressed  │            Length             │
+  ├───────────────────────────────┼───────────────────────────────┤
+  │       Decompress Length       │           Reserved            │
+  ├───────────────────────────────────────────────────────────────┤
+  │                           Data ...                            │
+  └───────────────────────────────────────────────────────────────┘
+
+  /// <summary>
+  /// LDN 包类型
+  /// </summary>
+  public enum LdnPacketType : byte
+  {
+      Scan = 0,           // 扫描请求
+      ScanResponse = 1,   // 扫描响应
+      Connect = 2,        // 连接请求
+      ConnectResponse = 3,// 连接响应
+      Disconnect = 4,     // 断开连接
+      SyncNetwork = 5,    // 同步网络信息
+      DisconnectClient = 6// 断开客户端
+  }
+
+  /// <summary>
+  /// LDN 协议头解析结果
+  /// </summary>
+  public class LdnHeader
+  {
+      public const uint LDN_MAGIC = 0x11451400;
+      public const int HEADER_SIZE = 12;
+
+      public uint Magic { get; set; }
+      public LdnPacketType Type { get; set; }
+      public byte Compressed { get; set; }
+      public ushort Length { get; set; }          // 压缩后长度
+      public ushort DecompressLength { get; set; } // 解压后长度
+      public ushort Reserved { get; set; }
+      public byte[] Payload { get; set; } = Array.Empty<byte>();
+
+      public bool IsValid => Magic == LDN_MAGIC;
+      public bool IsCompressed => Compressed == 1;
+
+      /// <summary>
+      /// 从原始字节解析 LDN 头
+      /// </summary>
+      public static LdnHeader? Parse(byte[] data)
+      {
+          if (data.Length < HEADER_SIZE)
+              return null;
+
+          var header = new LdnHeader();
+
+          // 字节 0-3: Magic (小端序!)
+          header.Magic = BitConverter.ToUInt32(data, 0);
+
+          if (header.Magic != LDN_MAGIC)
+              return null;
+
+          // 字节 4: Type
+          header.Type = (LdnPacketType)data[4];
+
+          // 字节 5: Compressed
+          header.Compressed = data[5];
+
+          // 字节 6-7: Length (小端序)
+          header.Length = BitConverter.ToUInt16(data, 6);
+
+          // 字节 8-9: Decompress Length
+          header.DecompressLength = BitConverter.ToUInt16(data, 8);
+
+          // 字节 10-11: Reserved
+          header.Reserved = BitConverter.ToUInt16(data, 10);
+
+          // Payload
+          if (data.Length > HEADER_SIZE)
+          {
+              int payloadLen = Math.Min(header.Length, data.Length - HEADER_SIZE);
+              header.Payload = new byte[payloadLen];
+              Array.Copy(data, HEADER_SIZE, header.Payload, 0, payloadLen);
+          }
+
+          return header;
+      }
+  }
+
+  ---
+  7. 完整解析示例：串联所有层
+
+  device.OnPacketArrival += (sender, e) =>
+  {
+      // 第 1 层：解析以太网帧
+      var ethernet = EthernetFrame.Parse(e.Data);
+      if (ethernet == null || !ethernet.IsIPv4)
+          return;
+
+      Console.WriteLine($"[以太网] {ethernet.SourceMacString} -> {ethernet.DestinationMacString}");
+
+      // 第 2 层：解析 IP 头
+      var ip = IPv4Header.Parse(ethernet.Payload);
+      if (ip == null)
+          return;
+
+      Console.WriteLine($"[IP] {ip.SourceIPString} -> {ip.DestinationIPString} (协议: {ip.Protocol})");
+
+      // 第 3 层：解析传输层
+      if (ip.IsUDP)
+      {
+          var udp = UdpHeader.Parse(ip.Payload);
+          if (udp == null)
+              return;
+
+          Console.WriteLine($"[UDP] 端口 {udp.SourcePort} -> {udp.DestinationPort}");
+
+          // 第 4 层：如果是 LDN 端口，解析 LDN 协议
+          if (udp.DestinationPort == 11452 || udp.SourcePort == 11452)
+          {
+              var ldn = LdnHeader.Parse(udp.Payload);
+              if (ldn != null && ldn.IsValid)
+              {
+                  Console.WriteLine($"[LDN] 类型: {ldn.Type}, 长度: {ldn.Length}, 压缩: {ldn.IsCompressed}");
+              }
+          }
+      }
+      else if (ip.IsTCP)
+      {
+          var tcp = TcpHeader.Parse(ip.Payload);
+          if (tcp == null)
+              return;
+
+          Console.WriteLine($"[TCP] 端口 {tcp.SourcePort} -> {tcp.DestinationPort} [{tcp.FlagsString}]");
+      }
+
+      Console.WriteLine();
+  };
+
+  ---
+  学习要点总结
+
+  | 层次   | 字节序             | 关键点                              |
+  |--------|--------------------|-------------------------------------|
+  | 以太网 | 大端序 (EtherType) | MAC 地址识别，广播判断              |
+  | IP     | 大端序             | IHL 决定头长度，Protocol 决定下一层 |
+  | UDP    | 大端序             | 固定 8 字节头                       |
+  | TCP    | 大端序             | DataOffset 决定头长度，Flags 很重要 |
+  | LDN    | 小端序             | Magic 验证，Type 决定数据含义       |
+
+  注意：网络协议通常是大端序，但 LDN 协议使用小端序（因为 Switch 是小端序架构）。
+
+  学完这些后，你就可以捕获并解析 Switch 发出的 LDN 数据包了！有问题随时问。
+
+> 我现在已经完成了第二阶段的学习，我刚刚仔细看了一下你之前的学习阶段规划，我看到你说ARP欺骗是可选的，但在我们的方案中，AR
+P欺骗是必须的。然后我想了一下，既然是分阶段学习，会不会使用todo模式更方便你记忆我们的上下文呢？（这个我不太清楚，请你自己
+判断）。附之前你规划的学习阶段规划：>
+我现在想自己从0实现switch-lan-play-C#,以便于加深我的理解和对代码的掌控力。但是我困惑的是我不知道从哪里开始写起，可
+以请你帮我梳理一下吗？
+● 很好的想法！从零实现是加深理解的最佳方式。让我帮你梳理一下。
+  核心原理回顾
+  ┌─────────────────────────────────────────────────────────────┐
+  │                      物理网络 (WiFi)                         │
+  │                                                             │
+  │   Switch ◄────────── 以太网帧 ──────────► PC (你的程序)      │
+  │                                                             │
+  │   1. Switch 发 UDP 广播 (Scan)                              │
+  │   2. PC 捕获，解析，回复 (ScanResponse)                      │
+  │   3. Switch 发 TCP 连接请求                                  │
+  │   4. PC 捕获，建立 TCP 会话                                  │
+  │   5. 双向通信...                                            │
+  └─────────────────────────────────────────────────────────────┘
+  建议的实现步骤（由简到难）
+  第一阶段：数据包捕获与观察
+  目标：能看到 Switch 发出的数据包
+  ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+  │   网络接口    │ ──► │  Pcap 捕获   │ ──► │  控制台打印   │
+  └──────────────┘     └──────────────┘     └──────────────┘
+  需要实现：
+  1. 列出网络接口
+  2. 打开网络接口进行捕获
+  3. 设置过滤器（BPF）
+  4. 捕获数据包并打印原始字节
+  学习点：
+  - SharpPcap 的基本使用
+  - BPF 过滤器语法
+  - 异步数据包接收
+  ---
+  第二阶段：协议解析
+  目标：解析出有意义的信息
+  原始字节 ──► 以太网帧 ──► IP 头 ──► UDP/TCP 头 ──► LDN 数据
+  数据包结构：
+  ┌─────────────────────────────────────────────────────────────┐
+  │ 以太网帧头 (14 bytes)                                        │
+  │ ┌─────────────┬─────────────┬─────────┐                     │
+  │ │ 目标 MAC (6)│ 源 MAC (6)  │ 类型 (2)│                     │
+  │ └─────────────┴─────────────┴─────────┘                     │
+  ├─────────────────────────────────────────────────────────────┤
+  │ IP 头 (20 bytes, 无选项时)                                   │
+  │ ┌─────┬─────┬─────────┬─────────┬─────────┬────────────────┐│
+  │ │ Ver │ IHL │ 总长度   │ 标识    │ TTL/协议│ 源IP/目标IP   ││
+  │ └─────┴─────┴─────────┴─────────┴─────────┴────────────────┘│
+  ├─────────────────────────────────────────────────────────────┤
+  │ UDP 头 (8 bytes)                                            │
+  │ ┌─────────────┬─────────────┬─────────┬─────────┐          │
+  │ │ 源端口 (2)  │ 目标端口 (2)│ 长度 (2)│ 校验和(2)│          │
+  │ └─────────────┴─────────────┴─────────┴─────────┘          │
+  ├─────────────────────────────────────────────────────────────┤
+  │ LDN 协议头 (12 bytes)                                       │
+  │ ┌─────────────┬──────┬──────────┬──────────┬────────┐      │
+  │ │ Magic (4)   │Type(1)│Compress(1)│ Len (2) │ DecLen │      │
+  │ │ 0x11451400  │      │          │         │  (2)   │      │
+  │ └─────────────┴──────┴──────────┴──────────┴────────┘      │
+  ├─────────────────────────────────────────────────────────────┤
+  │ LDN 数据 (变长)                                             │
+  │ - Scan: 空                                                  │
+  │ - ScanResponse: NetworkInfo (480 bytes)                     │
+  │ - Connect: NodeInfo                                         │
+  │ - SyncNetwork: NetworkInfo                                  │
+  └─────────────────────────────────────────────────────────────┘
+  需要实现：
+  1. 以太网帧解析器
+  2. IP 头解析器
+  3. UDP/TCP 头解析器
+  4. LDN 协议头解析器
+  ---
+  第三阶段：数据包构建与发送
+  目标：能够构建并发送响应包
+  LDN 数据 ──► 添加 LDN 头 ──► 添加 UDP 头 ──► 添加 IP 头 ──► 添加以太网头 ──► 发送
+  需要实现：
+  1. 计算 IP 校验和
+  2. 计算 UDP 校验和（可选，可以填 0）
+  3. 构建完整的以太网帧
+  4. 通过 pcap 发送
+  ---
+  第四阶段：实现 LDN 协议状态机
+  目标：响应 Switch 的协议请求
+  ┌─────────┐  Scan   ┌─────────────┐  Connect  ┌───────────┐
+  │  Idle   │ ──────► │ ScanResponse│ ────────► │ Connected │
+  └─────────┘         └─────────────┘           └───────────┘
+                                                      │
+                                                SyncNetwork
+                                                      ▼
+                                                ┌───────────┐
+                                                │  Gaming   │
+                                                └───────────┘
+  ---
+  第五阶段：ARP 欺骗（如果需要跨 IP）
+  目标：让 Switch 把数据包发给我们
+  Switch: "谁是 192.168.166.50？"  (ARP Request)
+  PC:     "我是！我的 MAC 是 xx"    (ARP Reply，欺骗)
+  Switch: 发 TCP 到 192.168.166.50 → 实际发到 PC 的 MAC
+  ---
+  推荐的代码结构
+  SwitchLanPlayFromScratch/
+  ├── Program.cs                    # 入口
+  ├── Network/
+  │   ├── PcapManager.cs           # pcap 捕获/发送
+  │   └── PacketFilter.cs          # BPF 过滤器
+  ├── Protocol/
+  │   ├── EthernetFrame.cs         # 以太网帧解析/构建
+  │   ├── IpPacket.cs              # IP 包解析/构建
+  │   ├── UdpPacket.cs             # UDP 包解析/构建
+  │   ├── TcpPacket.cs             # TCP 包解析/构建 (复杂)
+  │   └── Ldn/
+  │       ├── LdnHeader.cs         # LDN 协议头
+  │       ├── NetworkInfo.cs       # 网络信息结构
+  │       ├── NodeInfo.cs          # 节点信息结构
+  │       └── LdnPacketType.cs     # 包类型枚举
+  ├── State/
+  │   ├── LdnStateMachine.cs       # 协议状态机
+  │   └── SessionManager.cs        # 会话管理
+  └── Arp/
+      └── ArpSpoofing.cs           # ARP 欺骗 (可选)
+  ---
+  我建议的起步代码框架
+
+● 你说得对！在你们的方案中 ARP 欺骗确实是必须的。让我重新调整学习阶段，并用 todo 来跟踪进度：
+
+● 好的，用 todo 跟踪确实更清晰。我调整了学习阶段，把 ARP 欺骗作为必须的第四阶段。
+
+  ---
+  第三阶段：数据包构建与发送
+
+  目标：能够构建完整的网络数据包并发送
+
+  应用数据 ──► LDN头 ──► UDP头 ──► IP头 ──► 以太网头 ──► 发送
+                                      ↑
+                                 计算校验和
+
+  ---
+  1. IP 校验和计算
+
+  IP 校验和是必须的，否则数据包会被丢弃。
+
+  /// <summary>
+  /// 计算 IP 头校验和
+  /// 算法：将头部按 16 位分组求和，取反
+  /// </summary>
+  public static ushort CalculateIPChecksum(byte[] header)
+  {
+      // 确保校验和字段为 0（计算时不包含自己）
+      // 校验和位于字节 10-11
+
+      uint sum = 0;
+
+      // 按 16 位（2字节）分组求和
+      for (int i = 0; i < header.Length; i += 2)
+      {
+          ushort word;
+          if (i + 1 < header.Length)
+          {
+              word = (ushort)((header[i] << 8) | header[i + 1]);
+          }
+          else
+          {
+              // 奇数长度，最后一个字节补 0
+              word = (ushort)(header[i] << 8);
+          }
+          sum += word;
+      }
+
+      // 处理进位：将高 16 位加到低 16 位
+      while ((sum >> 16) != 0)
+      {
+          sum = (sum & 0xFFFF) + (sum >> 16);
+      }
+
+      // 取反
+      return (ushort)~sum;
+  }
+
+  ---
+  2. UDP 校验和计算（可选）
+
+  UDP 校验和在 IPv4 中是可选的，可以填 0 表示不使用。但如果要计算：
+
+  /// <summary>
+  /// 计算 UDP 校验和（包含伪头部）
+  /// </summary>
+  public static ushort CalculateUDPChecksum(
+      byte[] sourceIP,      // 4 字节
+      byte[] destIP,        // 4 字节
+      byte[] udpHeader,     // 8 字节
+      byte[] udpData)
+  {
+      uint sum = 0;
+
+      // 1. 伪头部 (12 字节)
+      // 源 IP
+      sum += (uint)((sourceIP[0] << 8) | sourceIP[1]);
+      sum += (uint)((sourceIP[2] << 8) | sourceIP[3]);
+      // 目标 IP
+      sum += (uint)((destIP[0] << 8) | destIP[1]);
+      sum += (uint)((destIP[2] << 8) | destIP[3]);
+      // 协议 (UDP = 17)
+      sum += 17;
+      // UDP 长度
+      ushort udpLength = (ushort)(udpHeader.Length + udpData.Length);
+      sum += udpLength;
+
+      // 2. UDP 头 + 数据
+      byte[] udpPacket = new byte[udpHeader.Length + udpData.Length];
+      Array.Copy(udpHeader, 0, udpPacket, 0, udpHeader.Length);
+      Array.Copy(udpData, 0, udpPacket, udpHeader.Length, udpData.Length);
+
+      // 确保校验和字段为 0（字节 6-7）
+      udpPacket[6] = 0;
+      udpPacket[7] = 0;
+
+      for (int i = 0; i < udpPacket.Length; i += 2)
+      {
+          ushort word;
+          if (i + 1 < udpPacket.Length)
+              word = (ushort)((udpPacket[i] << 8) | udpPacket[i + 1]);
+          else
+              word = (ushort)(udpPacket[i] << 8);
+          sum += word;
+      }
+
+      // 处理进位
+      while ((sum >> 16) != 0)
+          sum = (sum & 0xFFFF) + (sum >> 16);
+
+      // 取反，如果结果为 0，返回 0xFFFF
+      ushort checksum = (ushort)~sum;
+      return checksum == 0 ? (ushort)0xFFFF : checksum;
+  }
+
+  ---
+  3. 构建 UDP 数据包（完整示例）
+
+  public class PacketBuilder
+  {
+      /// <summary>
+      /// 构建完整的 UDP 数据包（以太网帧）
+      /// </summary>
+      public static byte[] BuildUdpPacket(
+          byte[] srcMac,      // 源 MAC (6 字节)
+          byte[] dstMac,      // 目标 MAC (6 字节)
+          byte[] srcIP,       // 源 IP (4 字节)
+          byte[] dstIP,       // 目标 IP (4 字节)
+          ushort srcPort,     // 源端口
+          ushort dstPort,     // 目标端口
+          byte[] payload)     // 应用层数据
+      {
+          // === 1. 构建 UDP 头 (8 字节) ===
+          byte[] udpHeader = new byte[8];
+          // 源端口 (大端序)
+          udpHeader[0] = (byte)(srcPort >> 8);
+          udpHeader[1] = (byte)(srcPort & 0xFF);
+          // 目标端口
+          udpHeader[2] = (byte)(dstPort >> 8);
+          udpHeader[3] = (byte)(dstPort & 0xFF);
+          // UDP 长度 (头 + 数据)
+          ushort udpLength = (ushort)(8 + payload.Length);
+          udpHeader[4] = (byte)(udpLength >> 8);
+          udpHeader[5] = (byte)(udpLength & 0xFF);
+          // 校验和 (设为 0，表示不使用)
+          udpHeader[6] = 0;
+          udpHeader[7] = 0;
+
+          // === 2. 构建 IP 头 (20 字节，无选项) ===
+          byte[] ipHeader = new byte[20];
+          // Version (4) + IHL (5) = 0x45
+          ipHeader[0] = 0x45;
+          // TOS
+          ipHeader[1] = 0;
+          // Total Length (IP头 + UDP头 + 数据)
+          ushort totalLength = (ushort)(20 + 8 + payload.Length);
+          ipHeader[2] = (byte)(totalLength >> 8);
+          ipHeader[3] = (byte)(totalLength & 0xFF);
+          // Identification (可以是随机数或递增)
+          ushort id = (ushort)(new Random().Next(0, 65535));
+          ipHeader[4] = (byte)(id >> 8);
+          ipHeader[5] = (byte)(id & 0xFF);
+          // Flags + Fragment Offset (不分片)
+          ipHeader[6] = 0x40;  // Don't Fragment
+          ipHeader[7] = 0;
+          // TTL
+          ipHeader[8] = 64;
+          // Protocol (UDP = 17)
+          ipHeader[9] = 17;
+          // Header Checksum (先填 0，后面计算)
+          ipHeader[10] = 0;
+          ipHeader[11] = 0;
+          // Source IP
+          Array.Copy(srcIP, 0, ipHeader, 12, 4);
+          // Destination IP
+          Array.Copy(dstIP, 0, ipHeader, 16, 4);
+
+          // 计算 IP 校验和
+          ushort ipChecksum = CalculateIPChecksum(ipHeader);
+          ipHeader[10] = (byte)(ipChecksum >> 8);
+          ipHeader[11] = (byte)(ipChecksum & 0xFF);
+
+          // === 3. 构建以太网帧头 (14 字节) ===
+          byte[] ethernetHeader = new byte[14];
+          // 目标 MAC
+          Array.Copy(dstMac, 0, ethernetHeader, 0, 6);
+          // 源 MAC
+          Array.Copy(srcMac, 0, ethernetHeader, 6, 6);
+          // EtherType (IPv4 = 0x0800)
+          ethernetHeader[12] = 0x08;
+          ethernetHeader[13] = 0x00;
+
+          // === 4. 组装完整数据包 ===
+          int totalSize = 14 + 20 + 8 + payload.Length;
+          byte[] packet = new byte[totalSize];
+
+          int offset = 0;
+          Array.Copy(ethernetHeader, 0, packet, offset, 14);
+          offset += 14;
+          Array.Copy(ipHeader, 0, packet, offset, 20);
+          offset += 20;
+          Array.Copy(udpHeader, 0, packet, offset, 8);
+          offset += 8;
+          Array.Copy(payload, 0, packet, offset, payload.Length);
+
+          return packet;
+      }
+  }
+
+  ---
+  4. 发送数据包
+
+  // 打开设备
+  device.Open(DeviceModes.Promiscuous, 1000);
+
+  // 构建数据包
+  byte[] srcMac = { 0x02, 0x00, 0xC0, 0xA8, 0xA6, 0x01 };  // 自定义 MAC
+  byte[] dstMac = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };  // 广播
+  byte[] srcIP = { 192, 168, 166, 1 };
+  byte[] dstIP = { 192, 168, 166, 255 };  // 广播地址
+  ushort srcPort = 11452;
+  ushort dstPort = 11452;
+
+  // LDN Scan 数据包 (只有头，没有 payload)
+  byte[] ldnScan = new byte[12];
+  // Magic (小端序)
+  ldnScan[0] = 0x00;
+  ldnScan[1] = 0x14;
+  ldnScan[2] = 0x45;
+  ldnScan[3] = 0x11;
+  // Type = 0 (Scan)
+  ldnScan[4] = 0;
+  // 其他字段为 0
+
+  byte[] packet = PacketBuilder.BuildUdpPacket(
+      srcMac, dstMac, srcIP, dstIP, srcPort, dstPort, ldnScan);
+
+  // 发送
+  device.SendPacket(packet);
+  Console.WriteLine($"已发送 {packet.Length} 字节");
+
+  ---
+  5. 广播 MAC 地址 vs 单播
+
+  // 广播 (发给所有设备)
+  byte[] broadcastMac = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+
+  // 单播 (发给特定设备)
+  // 需要知道目标的 MAC 地址，通常从之前捕获的包中获取
+  byte[] switchMac = { 0x98, 0x41, 0x5C, 0x12, 0x34, 0x56 };  // Switch 的 MAC
+
+  ---
+  6. 实用技巧：从捕获的包中提取信息
+
+  // 保存 Switch 的 MAC 和 IP，用于后续回复
+  byte[]? switchMac = null;
+  byte[]? switchIP = null;
+
+  device.OnPacketArrival += (sender, e) =>
+  {
+      var eth = EthernetFrame.Parse(e.Data);
+      if (eth == null || !eth.IsIPv4) return;
+
+      var ip = IPv4Header.Parse(eth.Payload);
+      if (ip == null || !ip.IsUDP) return;
+
+      var udp = UdpHeader.Parse(ip.Payload);
+      if (udp == null || udp.DestinationPort != 11452) return;
+
+      var ldn = LdnHeader.Parse(udp.Payload);
+      if (ldn == null || !ldn.IsValid) return;
+
+      if (ldn.Type == LdnPacketType.Scan)
+      {
+          // 保存 Switch 信息
+          switchMac = eth.SourceMac;
+          switchIP = ip.SourceIP;
+
+          Console.WriteLine($"捕获到 Switch: MAC={eth.SourceMacString}, IP={ip.SourceIPString}");
+
+          // 现在可以构建 ScanResponse 回复给这个 Switch
+          // SendScanResponse(switchMac, switchIP, ...);
+      }
+  };
+
+  ---
+  学习要点总结
+
+  | 要点           | 说明                                           |
+  |----------------|------------------------------------------------|
+  | IP 校验和      | 必须计算，否则包被丢弃                         |
+  | UDP 校验和     | IPv4 中可以填 0                                |
+  | 字节序         | 网络协议用大端序，LDN 用小端序                 |
+  | 数据包组装顺序 | 从内到外构建，从外到内组装                     |
+  | MAC 地址       | 广播用 FF:FF:FF:FF:FF:FF，单播需要知道目标 MAC |
+
+  学完这个阶段后，你就能构建并发送任意的网络数据包了。下一阶段我们学习 ARP 欺骗，这是让 Switch 把包发给我们的关键！
