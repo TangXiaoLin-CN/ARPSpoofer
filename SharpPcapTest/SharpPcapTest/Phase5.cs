@@ -527,7 +527,7 @@ public class Phase5
     private static void StartARPSpoof()
     {
         // 配置
-        byte[] myMac = { 0x02, 0x00, 0xC0, 0xA8, 0xA6, 0x02 };
+        byte[] myMac = { 0xF8, 0x75, 0xA4, 0xB5, 0xF0, 0x5A }; // F8:75:A4:B5:F0:5A
         byte[] fakeIP = { 192, 168, 166, 2 }; // 冒充的IP
         ushort port = 11452;
         
