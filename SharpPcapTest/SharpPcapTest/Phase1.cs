@@ -245,6 +245,48 @@ public class Phase1
     /// <summary>
     /// 尝试发送数据包
     /// </summary>
+    public void TrySendPacket(byte[] packet)
+    {
+        var devices = CaptureDeviceList.Instance;
+
+        if (devices.Count == 0)
+        {
+            Console.WriteLine("没有找到网络接口，请检查是否安装了 WinPcap 或者 Npcap");
+            return;
+        }
+
+        LibPcapLiveDevice liveDevice = null;
+        
+        // 查找友好名称为 “以太网” 的网卡，对这个网卡进行数据捕获
+        foreach (var device in devices)
+        {
+            if (device is LibPcapLiveDevice libPcapLiveDevice)
+            {
+                if ((libPcapLiveDevice.Interface?.FriendlyName ?? "").StartsWith("以太网"))
+                {
+                    liveDevice = libPcapLiveDevice;
+                    break;
+                }
+            }
+        }
+
+        if (liveDevice == null)
+        {
+            Console.WriteLine("没有找到以太网！");
+            return;
+        }
+        
+        liveDevice.Open(DeviceModes.Promiscuous, 1000);
+        
+        // 发送
+        liveDevice.SendPacket(packet);
+        
+        Console.WriteLine($"已发送 {packet.Length} 字节的数据包");
+    }
+    
+    /// <summary>
+    /// 尝试发送数据包
+    /// </summary>
     public void TrySendPacket()
     {
         var devices = CaptureDeviceList.Instance;
@@ -296,7 +338,7 @@ public class Phase1
         // 发送
         liveDevice.SendPacket(packet);
         
-        Console.WriteLine("已发送数据包");
+        Console.WriteLine($"已发送 {packet.Length} 字节的数据包");
     }
 
     private void ParsePacket(ReadOnlySpan<byte> packet)
