@@ -241,7 +241,7 @@ public class Phase3
     }
     
     // 4. 发送数据包
-    public static void SendLDNPacket(Phase1 phase1)
+    public static void SendLDNPacket()
     {
         // 构建数据包
         byte[] srcMac = { 0x02, 0x00, 0xC0, 0xA8, 0xA6, 0x01 }; // 自定义 MAC
@@ -268,7 +268,7 @@ public class Phase3
         byte[] packet = PacketBuilder.BuildUdpPacket(srcMac, dstMac, srcIP, dstIP, srcPort, dstPort, ldnScan);
         
         //发送
-        phase1.TrySendPacket(packet);
+        Phase1.TrySendPacket(packet);
     }
     
     // 5. 广播 MAC 地址 vs 单播

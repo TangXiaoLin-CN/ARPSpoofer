@@ -24,7 +24,7 @@ public class Phase1
     /// <summary>
     /// 打印所有设备列表
     /// </summary>
-    public void PrintDevicesList()
+    public static void PrintDevicesList()
     {
         //获取所有网络设备
         var devices = CaptureDeviceList.Instance;
@@ -56,20 +56,16 @@ public class Phase1
         Console.WriteLine();
     }
     
-        /// <summary>
-    /// 尝试使用自定义回调和异步方式捕获数据包
-    /// </summary>
-    public void TryCapturePacketAsync(PacketArrivalEventHandler cb, string BPFFilter = "")
+    public static bool TryGetTargetDevice(out LibPcapLiveDevice targetDevice)
     {
+        targetDevice = null;
         var devices = CaptureDeviceList.Instance;
 
         if (devices.Count == 0)
         {
             Console.WriteLine("没有找到网络接口，请检查是否安装了 WinPcap 或者 Npcap");
-            return;
+            return false;
         }
-
-        LibPcapLiveDevice liveDevice = null;
         
         //查找友好名称为 “以太网” 的网卡，对这个网卡进行数据捕获
         foreach (var device in devices)
@@ -78,13 +74,21 @@ public class Phase1
             {
                 if ((libPcapLiveDevice.Interface?.FriendlyName ?? "").StartsWith("以太网"))
                 {
-                    liveDevice = libPcapLiveDevice;
-                    break;
+                    targetDevice = libPcapLiveDevice;
+                    return true;
                 }
             }
         }
 
-        if (liveDevice == null)
+        return false;
+    }
+    
+        /// <summary>
+    /// 尝试使用自定义回调和异步方式捕获数据包
+    /// </summary>
+    public static void TryCapturePacketAsync(PacketArrivalEventHandler cb, string BPFFilter = "")
+    {
+        if (TryGetTargetDevice(out var liveDevice))
         {
             Console.WriteLine("没有找到以太网！");
             return;
@@ -130,7 +134,7 @@ public class Phase1
     /// <summary>
     /// 尝试使用异步方式捕获数据包
     /// </summary>
-    public void TryCapturePacketAsync()
+    public static void TryCapturePacketAsync()
     {
         TryCapturePacketAsync((sender, e) =>
         {
@@ -153,32 +157,9 @@ public class Phase1
     /// <summary>
     /// 尝试使用同步方式捕获数据包
     /// </summary>
-    public void TryCapturePacketSync()
+    public static void TryCapturePacketSync()
     {
-        var devices = CaptureDeviceList.Instance;
-
-        if (devices.Count == 0)
-        {
-            Console.WriteLine("没有找到网络接口，请检查是否安装了 WinPcap 或者 Npcap");
-            return;
-        }
-
-        LibPcapLiveDevice liveDevice = null;
-        
-        //查找友好名称为 “以太网” 的网卡，对这个网卡进行数据捕获
-        foreach (var device in devices)
-        {
-            if (device is LibPcapLiveDevice libPcapLiveDevice)
-            {
-                if ((libPcapLiveDevice.Interface?.FriendlyName ?? "").StartsWith("以太网"))
-                {
-                    liveDevice = libPcapLiveDevice;
-                    break;
-                }
-            }
-        }
-
-        if (liveDevice == null)
+        if (TryGetTargetDevice(out var liveDevice))
         {
             Console.WriteLine("没有找到以太网！");
             return;
@@ -245,7 +226,7 @@ public class Phase1
     /// <summary>
     /// 尝试发送数据包
     /// </summary>
-    public void TrySendPacket(byte[] packet)
+    public static void TrySendPacket(byte[] packet)
     {
         var devices = CaptureDeviceList.Instance;
 
@@ -287,7 +268,7 @@ public class Phase1
     /// <summary>
     /// 尝试发送数据包
     /// </summary>
-    public void TrySendPacket()
+    public static void TrySendPacket()
     {
         var devices = CaptureDeviceList.Instance;
 
@@ -341,7 +322,7 @@ public class Phase1
         Console.WriteLine($"已发送 {packet.Length} 字节的数据包");
     }
 
-    private void ParsePacket(ReadOnlySpan<byte> packet)
+    private static void ParsePacket(ReadOnlySpan<byte> packet)
     {
         if (packet.Length < 14) // 以太网帧的包头长度是 14 字节, 因此最小以太网帧至少 14 字节
         {

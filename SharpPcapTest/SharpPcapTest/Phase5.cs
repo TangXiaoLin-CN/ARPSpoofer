@@ -477,7 +477,7 @@ public class Phase5
         sum += (uint)(tcpHeader.Length + data.Length);
         
         // TCP 头
-        for (int i = 0; i < tcpHeader.Length; i++)
+        for (int i = 0; i < tcpHeader.Length; i += 2)
         {
             sum += (uint)((tcpHeader[i] << 8) | tcpHeader[i + 1]);
         }
@@ -524,7 +524,7 @@ public class Phase5
     
     // 6. 使用示例
 
-    private static void StartARPSpoof()
+    public static void StartARPSpoof()
     {
         // 配置
         byte[] myMac = { 0xF8, 0x75, 0xA4, 0xB5, 0xF0, 0x5A }; // F8:75:A4:B5:F0:5A
@@ -532,11 +532,11 @@ public class Phase5
         ushort port = 11452;
         
         // 打开设备
-        var device = CaptureDeviceList.Instance[0];
+        Phase1.TryGetTargetDevice(out var device);
         device.Open(DeviceModes.Promiscuous, 1000);
         
         // 创建 TCP 服务器 
-        var tcpServer = new RawTcpServer(device as LibPcapLiveDevice, myMac, fakeIP, port);
+        var tcpServer = new RawTcpServer(device, myMac, fakeIP, port);
         
         // 处理收到的数据
         tcpServer.OnDataReceived += (session, data) =>

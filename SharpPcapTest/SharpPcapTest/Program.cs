@@ -20,10 +20,9 @@ Console.WriteLine("TryCapturePacketAsync       : 尝试异步捕获以太网的�
 Console.WriteLine("TryCapturePacketSync        : 尝试同步捕获以太网的数据包");
 Console.WriteLine("TrySendPacket               : 尝试发送一个虚假的测试数据包");
 Console.WriteLine("TryParseCapturedPacketAsync : 尝试解析异步方式捕获的以太网的数据包");
+Console.WriteLine("StartARPSpoof               : 开启 ARP 欺骗");
 Console.WriteLine("End : 结束 \n");
 
-
-var phase1 = new Phase1();
 
 while (true)
 {
@@ -31,23 +30,27 @@ while (true)
 
     if (content == "PrintDevicesList")
     { 
-        phase1.PrintDevicesList();
+        Phase1.PrintDevicesList();
     }
     else if (content == "TryCapturePacketAsync")
     {
-        phase1.TryCapturePacketAsync();
+        Phase1.TryCapturePacketAsync();
     }
     else if (content == "TryCapturePacketSync")
     {
-        phase1.TryCapturePacketSync();
+        Phase1.TryCapturePacketSync();
     }
     else if (content == "TrySendPacket")
     {
-        phase1.TrySendPacket();
+        Phase1.TrySendPacket();
     }
     else if (content == "TryParseCapturedPacketAsync")
     {
-        phase1.TryCapturePacketAsync(Phase2.ParsePacket);
+        Phase1.TryCapturePacketAsync(Phase2.ParsePacket);
+    }
+    else if (content == "StartARPSpoof")
+    {
+        Phase5.StartARPSpoof();
     }
     else if (content == "End")
     {
