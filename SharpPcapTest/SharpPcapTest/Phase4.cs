@@ -315,11 +315,11 @@ public class Phase4
         device.Open(DeviceModes.Promiscuous, 1000);
 
         // 配置
-        byte[] myMac = { 0x54, 0x8D, 0x5A, 0x30, 0xD6, 0x8A };
-        byte[] fakeIP = { 192, 168, 166, 2 };                  // 要冒充的 Eden IP
+        // byte[] myMac = { 0x54, 0x8D, 0x5A, 0x30, 0xD6, 0x8A };
+        // byte[] fakeIP = { 192, 168, 166, 2 };                  // 要冒充的 Eden IP
 
         // var spoofer = new ArpSpoofer(device as LibPcapLiveDevice, myMac, fakeIP);
-        var spoofer = new ArpSpoofer(sender, myMac, fakeIP);
+        var spoofer = new ArpSpoofer(sender, Configs.OwnMac, Configs.FakeIP);
         
         // 注册数据包处理
         device .OnPacketArrival += spoofer.OnPacketArrival;

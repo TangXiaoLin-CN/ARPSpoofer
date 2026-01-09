@@ -539,16 +539,16 @@ public class Phase5
     public static void StartTCPListen(PacketSender packetSender)
     {
         // 配置
-        byte[] myMac = { 0xF8, 0x75, 0xA4, 0xB5, 0xF0, 0x5A }; // F8:75:A4:B5:F0:5A
-        byte[] fakeIP = { 192, 168, 166, 2 }; // 冒充的IP
-        ushort port = 11452;
+        // byte[] myMac = { 0xF8, 0x75, 0xA4, 0xB5, 0xF0, 0x5A }; // F8:75:A4:B5:F0:5A
+        // byte[] fakeIP = { 192, 168, 166, 2 }; // 冒充的IP
+        // ushort port = 11452;
         
         // 打开设备
         Phase1.TryGetTargetDevice(out var device);
         device.Open(DeviceModes.Promiscuous, 1000);
         
         // 创建 TCP 服务器 
-        var tcpServer = new RawTcpServer(packetSender, myMac, fakeIP, port);
+        var tcpServer = new RawTcpServer(packetSender, Configs.OwnMac, Configs.FakeIP, Configs.LDNProtocolPort);
         
         // 处理收到的数据
         tcpServer.OnDataReceived += (session, data) =>
@@ -569,7 +569,7 @@ public class Phase5
         
         // 启动
         device.StartCapture();
-        Console.WriteLine($"TCP 服务器已启动, 监听 {FormatIP(fakeIP)}:{port}");
+        Console.WriteLine($"TCP 服务器已启动, 监听 {FormatIP(Configs.FakeIP)}:{Configs.LDNProtocolPort}");
         Console.ReadLine();
         
     }

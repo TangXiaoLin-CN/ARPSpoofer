@@ -72,7 +72,7 @@ public class Phase1
         {
             if (device is LibPcapLiveDevice libPcapLiveDevice)
             {
-                if ((libPcapLiveDevice.Interface?.FriendlyName ?? "").StartsWith("以太网"))
+                if ((libPcapLiveDevice.Interface?.FriendlyName ?? "").StartsWith(Configs.TargetDeviceFriendlyName))
                 {
                     targetDevice = libPcapLiveDevice;
                     return true;
