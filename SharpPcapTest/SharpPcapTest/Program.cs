@@ -28,6 +28,8 @@ Console.WriteLine("End : 结束 \n");
 while (true)
 {
     var content = Console.ReadLine();
+    Phase1.TryGetTargetDevice(out var targetDevice);
+    var sender = new PacketSender(targetDevice);
 
     if (content == "PrintDevicesList")
     { 
@@ -51,11 +53,11 @@ while (true)
     }
     else if (content == "StartARPSpoof")
     {
-        Phase4.StartARPSpoof();
+        Phase4.StartARPSpoof(sender);
     }
     else if (content == "StartTCPListen")
     {
-        Phase5.StartTCPListen();
+        Phase5.StartTCPListen(sender);
     }
     else if (content == "End")
     {

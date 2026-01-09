@@ -115,7 +115,8 @@ public class Phase5
     // 4. TCP 服务端核心实现
     public class RawTcpServer
     {
-        private readonly LibPcapLiveDevice? _device;
+        // private readonly LibPcapLiveDevice? _device;
+        private readonly PacketSender _sender;
         private readonly byte[] _localMac;
         private readonly byte[] _localIP;         // 我们冒充的 IP
         private readonly ushort _localPort;
@@ -126,9 +127,11 @@ public class Phase5
         // 数据接收事件
         public event Action<TcpSession, byte[]>? OnDataReceived;
         
-        public RawTcpServer(LibPcapLiveDevice? device, byte[] localMac, byte[] localIP, ushort localPort)
+        // public RawTcpServer(LibPcapLiveDevice? device, byte[] localMac, byte[] localIP, ushort localPort)
+        public RawTcpServer(PacketSender sender, byte[] localMac, byte[] localIP, ushort localPort)
         {
-            _device = device;
+            // _device = device;
+            _sender = sender;
             _localMac = localMac;
             _localIP = localIP;
             _localPort = localPort;
@@ -326,7 +329,8 @@ public class Phase5
 
             try
             {
-                _device.SendPacket(packet);
+                // _device.SendPacket(packet);
+                _sender.Send(packet);
             }
             catch (Exception)
             {
@@ -532,7 +536,7 @@ public class Phase5
     
     // 6. 使用示例
 
-    public static void StartTCPListen()
+    public static void StartTCPListen(PacketSender packetSender)
     {
         // 配置
         byte[] myMac = { 0xF8, 0x75, 0xA4, 0xB5, 0xF0, 0x5A }; // F8:75:A4:B5:F0:5A
@@ -544,7 +548,7 @@ public class Phase5
         device.Open(DeviceModes.Promiscuous, 1000);
         
         // 创建 TCP 服务器 
-        var tcpServer = new RawTcpServer(device, myMac, fakeIP, port);
+        var tcpServer = new RawTcpServer(packetSender, myMac, fakeIP, port);
         
         // 处理收到的数据
         tcpServer.OnDataReceived += (session, data) =>
