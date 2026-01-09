@@ -323,8 +323,16 @@ public class Phase5
                 flags,
                 data
             );
-            
-            _device.SendPacket(packet);
+
+            try
+            {
+                _device.SendPacket(packet);
+            }
+            catch (Exception)
+            {
+
+                Console.WriteLine("发送出错了！！");
+            }
         }
 
         private static string FormatIP(byte[] ip) => $"{ip[0]}.{ip[1]}.{ip[2]}.{ip[3]}";
@@ -524,7 +532,7 @@ public class Phase5
     
     // 6. 使用示例
 
-    public static void StartARPSpoof()
+    public static void StartTCPListen()
     {
         // 配置
         byte[] myMac = { 0xF8, 0x75, 0xA4, 0xB5, 0xF0, 0x5A }; // F8:75:A4:B5:F0:5A

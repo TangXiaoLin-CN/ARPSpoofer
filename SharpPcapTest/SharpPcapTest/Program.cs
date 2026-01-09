@@ -21,6 +21,7 @@ Console.WriteLine("TryCapturePacketSync        : 尝试同步捕获以太网的�
 Console.WriteLine("TrySendPacket               : 尝试发送一个虚假的测试数据包");
 Console.WriteLine("TryParseCapturedPacketAsync : 尝试解析异步方式捕获的以太网的数据包");
 Console.WriteLine("StartARPSpoof               : 开启 ARP 欺骗");
+Console.WriteLine("StartTCPListen               : 开启 TCP 监听");
 Console.WriteLine("End : 结束 \n");
 
 
@@ -50,7 +51,11 @@ while (true)
     }
     else if (content == "StartARPSpoof")
     {
-        Phase5.StartARPSpoof();
+        Phase4.StartARPSpoof();
+    }
+    else if (content == "StartTCPListen")
+    {
+        Phase5.StartTCPListen();
     }
     else if (content == "End")
     {

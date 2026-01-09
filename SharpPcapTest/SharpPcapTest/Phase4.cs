@@ -304,15 +304,15 @@ public class Phase4
     }
     
     // 6. 使用示例
-    public static void OpenARPSpoof()
+    public static void StartARPSpoof()
     {
         // 打开设备
-        var device = CaptureDeviceList.Instance[0];
+        Phase1.TryGetTargetDevice(out var device);
         device.Open(DeviceModes.Promiscuous, 1000);
-        
+
         // 配置
-        byte[] myMac = { 0x02, 0x00, 0xC0, 0xA8, 0xA6, 0x01 };  // 我们使用的 MAC
-        byte[] fakeIP = { 192, 168, 166, 50 };                  // 要冒充的 Eden IP
+        byte[] myMac = { 0x54, 0x8D, 0x5A, 0x30, 0xD6, 0x8A };
+        byte[] fakeIP = { 192, 168, 166, 2 };                  // 要冒充的 Eden IP
 
         var spoofer = new ArpSpoofer(device as LibPcapLiveDevice, myMac, fakeIP);
         
